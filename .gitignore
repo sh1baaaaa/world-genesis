@@ -1,0 +1,16 @@
+# Rust build artifacts (очень тяжёлая папка, не пушим в Git)
+/target/
+**/*.rs.bk
+*.pdb
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDE & Editors
+.idea/
+.vscode/
+*.swp
+*.swo
