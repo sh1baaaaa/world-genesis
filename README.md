@@ -4,6 +4,19 @@
 
 An emergent 3D evolutionary simulation of planetary physics, closed-loop biochemistry, neurobiology, psychology, emergent language, and society. Built from scratch in **Rust** and **Bevy**, paired with a local neural translator via **Ollama (`qwen2.5:7b`)**.
 
+## Current Evolutionary Stage & True Autonomy
+
+### Where Humanity Stands in the Simulation
+After ~2,000–3,000 virtual years of evolution, terrestrial populations reach the cognitive and cultural level of **Upper Paleolithic *Homo sapiens***:
+* **Cognitive Depth:** Minds evolve from `3D` survival instincts up to `32D–64D` abstract reasoning (`Philosopher` / `Transcendent Mind`), capable of self-reflection, long-term episodic memory (500 events), dream trauma processing, and philosophical dialogue.
+* **Social Structure:** Tribes develop emergent leadership (`Chief`), specialization (*Hunter, Forager, Fire-Keeper, Scout*), family partnerships, mentorship of youth, personal grudges, reputation, and oral traditions ("tribal rumors").
+* **Technological Horizon:** Mastery of natural fire, torches, stone/stick tools, herbal medicine, and shelters (pre-metallurgy / pre-agriculture).
+
+### Why This Is Not a Scripted Simulation (~85% Bottom-Up Autonomy)
+* **Zero Behavioral Trees:** There are no hardcoded rules like `if hungry -> walk to tree` or `if winter -> build fire`. Movement, foraging, fleeing, and tool use emerge dynamically from the **16-input -> 10-hidden -> 5-output Recurrent Neural Network (`BrainNet`)** driven by **32 hormone levels** and shaped by lifelong **Hebbian learning** and natural selection.
+* **Autonomous Language & Thought:** Words are not pulled from a dictionary file—they are procedurally synthesized from syllables, bound to `N`-dimensional hormonal/sensory vectors, and linked into an associative graph. Inner monologues (`Inner Thought`) and inter-tribal conversations run 100% locally in Rust without any LLM involvement.
+* **Strict Role of the LLM (`qwen2.5:7b`):** The local LLM is **never** used to drive creature AI or invent world events. It acts purely as a **synchronous translator** when the player clicks on a resident—converting the resident's real hormonal state, memory graph, temperament, and native words into natural human speech without hallucinating external facts.
+
 ## How the Simulation Works (Internal Mechanisms)
 
 Unlike traditional life simulators that rely on scripted behavior trees (`if hungry -> eat`), every organism in **Genesis World** operates through a continuous bottom-up pipeline:
