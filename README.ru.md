@@ -1,4 +1,3 @@
-cat << 'EOF' > README.ru.md
 # Genesis World
 
 [English](README.md) | **Русский**
