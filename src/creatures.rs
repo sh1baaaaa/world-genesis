@@ -52,6 +52,8 @@ pub struct Creature {
     pub dialogue_history: Vec<String>,
     pub heard_rumors: Vec<String>,
     pub share_urge: f32,
+    pub body_temp_c: f32,
+    pub hydration: f32,
     pub partner_id: Option<u64>,
     pub partner_name: String, pub tribe_id: u32, pub is_female: bool, pub pos: Vec3,
     pub forward: Vec3, pub vel: Vec3, pub energy: f32, pub age_years: f32, pub generation: u32,
@@ -75,6 +77,8 @@ impl Creature {
             dialogue_history: Vec::new(),
             heard_rumors: Vec::new(),
             share_urge: 0.0,
+            body_temp_c: 36.8,
+            hydration: 1.0,
             partner_id: None,
             partner_name: String::new(), tribe_id: tribe,
             is_female: rng.gen_bool(0.5), pos, forward: if fwd.length_squared() > 0.1 { fwd } else { Vec3::X },
@@ -138,7 +142,25 @@ impl Creature {
         } else { 16.0 };
 
         let danger: f32 = if predator_dir.is_some() { (0.65 + self.brain.temperament.neuroticism * 0.45 - self.brain.temperament.boldness * 0.25).clamp(0.2, 1.0) } else { 0.0 };
-        let pain_input = if temp < 1.0 || (storm > 0.7 && rng.gen_bool(0.005)) { 0.45 } else { 0.0 };
+        // Физика терморегуляции тела: метаболическое тепло + мышцы + костёр - конвекция и намокание под дождём
+        let heat_production = 0.45 + self.vel.length() * 0.12 + self.endo.thyroxine * 0.4 + near_fire * 0.85;
+        let wet_cooling = 1.0 + rain * 1.8 + if !self.on_land { 1.5 } else { 0.0 };
+        let heat_loss = ((self.body_temp_c - temp).max(-5.0) * 0.028) * wet_cooling;
+        self.body_temp_c = (self.body_temp_c + (heat_production - heat_loss) * 0.15 * dt).clamp(31.0, 41.5);
+
+        // Водно-солевой баланс (обезвоживание в жару и при беге, пополнение у воды и из плодов)
+        if !self.on_land || h_ground < 0.25 {
+            self.hydration = (self.hydration + 0.25 * dt).min(1.0);
+        } else {
+            let sweat = (0.004 + (temp - 24.0).max(0.0) * 0.0008 + self.vel.length() * 0.0015) * dt;
+            self.hydration = (self.hydration - sweat).max(0.1);
+        }
+
+        let thermal_pain = if self.body_temp_c < 35.0 { (35.0 - self.body_temp_c) * 0.25 }
+            else if self.body_temp_c > 39.2 { (self.body_temp_c - 39.2) * 0.3 }
+            else { 0.0 };
+        let thirst_pain = if self.hydration < 0.35 { (0.35 - self.hydration) * 0.8 } else { 0.0 };
+        let pain_input = (thermal_pain + thirst_pain + if storm > 0.7 && rng.gen_bool(0.005) { 0.35 } else { 0.0 }).clamp(0.0, 1.0);
 
         self.endo.update(dt, self.genome.receptor_sensitivity, self.is_female, self.age_years, self.energy, temp, sun_dot, local_o2, danger, pain_input, allies_near, kids_near, &self.body_elements);
 
@@ -209,11 +231,24 @@ impl Creature {
             rain, (local_o2 / 150.0).clamp(0.0, 1.5), self.endo.substance_p, near_fire,
         ];
 
-        let na_k_ok = self.body_elements.na > 0.6 && self.body_elements.k > 0.6;
+        if self.is_humanoid() && rng.gen_bool(0.18) {
+            let local_valence = (self.endo.dopamine + self.endo.serotonin - self.endo.cortisol - self.endo.substance_p).clamp(-1.0, 1.0);
+            self.brain.update_hippocampus_and_esteem(self.pos, local_valence, &mut self.endo, near_fire > 0.5, dt * 5.0);
+            self.brain.update_predictive_workspace(inputs, &mut self.endo, self.age_years, self.energy, self.body_temp_c, self.body_elements.zn);
+            // Спонтанный инсайт у очага после умственного напряжения
+            if near_fire > 0.5 && self.brain.mental_fatigue > 0.45 && rng.gen_bool(0.02) && self.lexicon.entries.len() >= 2 {
+                let w1 = self.lexicon.entries[rng.gen_range(0..self.lexicon.entries.len())].word.clone();
+                let w2 = self.lexicon.entries[rng.gen_range(0..self.lexicon.entries.len())].word.clone();
+                self.lexicon.record_causality(&w1, &w2, 0.45);
+                self.endo.anandamide = (self.endo.anandamide + 0.3).min(1.0);
+            }
+        }
+        let na_k_ok = self.body_elements.na > 0.6 && self.body_elements.k > 0.6 && self.hydration > 0.3;
         let out = if self.bipedal_ratio > 0.4 { self.brain.imagine_and_decide(inputs, &self.endo, na_k_ok) }
             else { self.brain.forward(inputs, &self.endo, na_k_ok) };
 
-        let turn = out[1].clamp(-0.6, 0.6) * 1.1 * dt;
+        let impulse_damp = 1.0 - (self.brain.willpower * 0.35);
+        let turn = (out[1] * impulse_damp).clamp(-0.6, 0.6) * 1.1 * dt;
         self.forward = (Quat::from_axis_angle(up, turn) * self.forward).reject_from_normalized(up).normalize_or_zero();
         if self.forward.length_squared() < 0.1 { self.forward = Vec3::Y.cross(up).normalize_or_zero(); }
 
@@ -250,6 +285,7 @@ impl Creature {
                     }
                     plants[f_idx].energy -= bite;
                     self.energy += bite * 2.2;
+                    self.hydration = (self.hydration + bite * 0.015).min(1.0);
                     self.body_elements.c += bite * 0.3;
                     self.body_elements.n += bite * 0.15;
                     self.body_elements.p += bite * 0.1;
@@ -313,7 +349,15 @@ impl Creature {
         }
 
         if self.is_humanoid() && out[4] > 0.28 {
-            let (sentence, gloss) = self.lexicon.compose_sentence(&current_meaning, &self.self_name, self.tribe_id, rng);
+            let prev_v = self.last_spoken_vec.clone();
+            let (sentence, gloss) = self.lexicon.compose_causal_thought(
+                prev_v.as_ref(),
+                &current_meaning,
+                &self.self_name,
+                self.tribe_id,
+                &self.brain.conscious_focus,
+                rng,
+            );
             self.last_spoken_word = sentence;
             self.last_spoken_vec = Some(current_meaning.clone());
             self.last_spoken_meaning = gloss;
@@ -350,8 +394,10 @@ impl Creature {
 
             return Some(Creature {
                 id: rng.gen(), self_name: Lexicon::invent_word(self.tribe_id, rng), parent_id: Some(self.id), parent_name: self.self_name.clone(), dialogue_history: Vec::new(),
-            heard_rumors: Vec::new(),
+            heard_rumors: self.heard_rumors.iter().rev().take(3).map(|r| format!("Предание предков (от {}): {}", self.self_name, r)).collect(),
             share_urge: 0.0,
+            body_temp_c: 36.8,
+            hydration: 1.0,
             partner_id: None,
             partner_name: String::new(), tribe_id: self.tribe_id,
                 is_female: rng.gen_bool(0.5), pos: self.pos - self.forward * 1.2, forward: self.forward,
@@ -375,6 +421,7 @@ impl Creature {
                     }
                     plants[f_idx].energy -= bite;
                     self.energy += bite * 2.2;
+                    self.hydration = (self.hydration + bite * 0.015).min(1.0);
                     self.body_elements.c += bite * 0.3;
                     self.body_elements.n += bite * 0.15;
                     self.body_elements.p += bite * 0.1;
@@ -438,7 +485,15 @@ impl Creature {
         }
 
         if self.is_humanoid() && out[4] > 0.28 {
-            let (sentence, gloss) = self.lexicon.compose_sentence(&current_meaning, &self.self_name, self.tribe_id, rng);
+            let prev_v = self.last_spoken_vec.clone();
+            let (sentence, gloss) = self.lexicon.compose_causal_thought(
+                prev_v.as_ref(),
+                &current_meaning,
+                &self.self_name,
+                self.tribe_id,
+                &self.brain.conscious_focus,
+                rng,
+            );
             self.last_spoken_word = sentence;
             self.last_spoken_vec = Some(current_meaning.clone());
             self.last_spoken_meaning = gloss;
@@ -474,8 +529,10 @@ impl Creature {
 
             return Some(Creature {
                 id: rng.gen(), self_name: Lexicon::invent_word(self.tribe_id, rng), parent_id: Some(self.id), parent_name: self.self_name.clone(), dialogue_history: Vec::new(),
-            heard_rumors: Vec::new(),
+            heard_rumors: self.heard_rumors.iter().rev().take(3).map(|r| format!("Предание предков (от {}): {}", self.self_name, r)).collect(),
             share_urge: 0.0,
+            body_temp_c: 36.8,
+            hydration: 1.0,
             partner_id: None,
             partner_name: String::new(), tribe_id: self.tribe_id,
                 is_female: rng.gen_bool(0.5), pos: self.pos - self.forward * 1.2, forward: self.forward,

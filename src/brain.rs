@@ -214,6 +214,19 @@ pub struct BrainNet {
     pub dissonance: f32,
     pub last_dream: String,
     pub reputation: f32,
+    pub w_pred: [[f32; 16]; 10],
+    pub predicted_inputs: [f32; 16],
+    pub prediction_error: f32,
+    pub conscious_focus: String,
+    pub self_model_state: String,
+    pub willpower: f32,
+    pub future_simulation: String,
+    pub epistemic_doubt: f32,
+    pub internal_debate: String,
+    pub mental_fatigue: f32,
+    pub self_esteem: f32,
+    pub place_cells: Vec<(Vec3, f32)>,
+    pub departed_kin: Vec<String>,
 }
 
 impl BrainNet {
@@ -242,6 +255,19 @@ impl BrainNet {
             dissonance: 0.0,
             last_dream: String::new(),
             reputation: 0.0,
+            w_pred: [[0.0; 16]; 10],
+            predicted_inputs: [0.0; 16],
+            prediction_error: 0.0,
+            conscious_focus: "Ожидание стимулов".into(),
+            self_model_state: "Стабильность тела".into(),
+            willpower: 0.5,
+            future_simulation: "Прогноз стабилен".into(),
+            epistemic_doubt: 0.1,
+            internal_debate: "Равновесие импульса и разума".into(),
+            mental_fatigue: 0.0,
+            self_esteem: 0.5,
+            place_cells: Vec::new(),
+            departed_kin: Vec::new(),
         };
         for i in 0..16 {
             for h in 0..10 { net.w_in_hid[i][h] = rng.gen_range(-0.55..0.55); }
@@ -352,6 +378,19 @@ child.exp_exploring = 0.0;
         child.dissonance = 0.0;
         child.last_dream = String::new();
         child.reputation = 0.0;
+        child.predicted_inputs = [0.0; 16];
+        child.prediction_error = 0.0;
+        child.conscious_focus = "Пробуждение".into();
+        child.self_model_state = "Формирование Я".into();
+        child.willpower = 0.5;
+        child.future_simulation = "Прогноз формируется".into();
+        child.epistemic_doubt = 0.15;
+        child.internal_debate = "Формирование воли".into();
+        child.mental_fatigue = 0.0;
+        child.self_esteem = 0.5;
+        child.place_cells = Vec::new();
+        child.departed_kin = Vec::new();
+        for h in 0..10 { for i in 0..16 { child.w_pred[h][i] = (self.w_pred[h][i] + rng.gen_range(-0.08..0.08)).clamp(-1.5, 1.5); } }
         if rng.gen_bool(0.12) && child.cognitive_dims < 64 { child.cognitive_dims += 1; }
 let rate = if zn_level > 0.5 { 0.15 } else { 0.3 };
 for i in 0..16 {
@@ -372,7 +411,7 @@ child
 }
 pub fn record_event(&mut self, concept: MeaningVector, loc: Vec3, valence: f32, age_now: f32, peer_id: Option<u64>) {
 if valence.abs() > 0.4 {
-if self.memories.len() > 23 { self.memories.remove(0); }
+if self.memories.len() >= 500 { self.memories.remove(0); }
 self.memories.push(MemoryRecord {
 concept,
 location: loc,
@@ -404,7 +443,8 @@ pub fn sleep_consolidate(&mut self, endo: &mut EndocrineSystem, lexicon: &mut Le
             self.last_dream = format!("{} ({:.1} л. назад): '{}' [{}]", tone, (age_now - mem.age_at_event).max(0.0), dream_word, mem.concept.describe());
             self.hebbian_learn(mem.emotion_valence.signum() * 0.5, 0.7);
         }
-        for m in &mut self.memories {
+        let start_idx = self.memories.len().saturating_sub(45);
+        for m in &mut self.memories[start_idx..] {
             m.consolidated = true;
             if m.emotion_valence < 0.0 { m.emotion_valence *= 0.92; }
         }
@@ -428,6 +468,174 @@ pub fn sleep_consolidate(&mut self, endo: &mut EndocrineSystem, lexicon: &mut Le
                 endo.gaba = (endo.gaba + 0.15 * dt).min(1.0);
             }
         }
+    }
+
+    pub fn update_hippocampus_and_esteem(&mut self, pos: Vec3, valence: f32, endo: &mut EndocrineSystem, near_fire: bool, dt: f32) {
+        // 1. Гиппокампальные нейроны места (Place Cells): привязка эмоциональной валентности к координатам мира
+        if valence.abs() > 0.25 {
+            if let Some(cell) = self.place_cells.iter_mut().find(|(p, _)| p.distance(pos) < 8.0) {
+                cell.1 = (cell.1 * 0.8 + valence * 0.2).clamp(-1.0, 1.0);
+            } else if self.place_cells.len() < 40 {
+                self.place_cells.push((pos, valence.clamp(-1.0, 1.0)));
+            }
+        }
+
+        // 2. Когнитивная усталость внимания (Mental Fatigue) и спонтанный инсайт у очага
+        if endo.acetylcholine > 0.65 || self.dissonance > 0.5 {
+            self.mental_fatigue = (self.mental_fatigue + 0.025 * dt).min(1.0);
+        } else if near_fire || endo.melatonin > 0.6 {
+            self.mental_fatigue = (self.mental_fatigue - 0.05 * dt).max(0.0);
+        } else {
+            self.mental_fatigue = (self.mental_fatigue - 0.01 * dt).max(0.0);
+        }
+
+        // Усталость снижает ясность префронтального контроля
+        self.willpower = (self.willpower * (1.0 - self.mental_fatigue * 0.35)).clamp(0.05, 0.98);
+
+        // 3. Социальное зеркало (Looking-Glass Self): самооценка формируется из репутации и принятия племенем
+        let target_esteem = (0.5 + self.reputation * 0.02 + (endo.oxytocin - 0.5) * 0.3).clamp(0.05, 0.98);
+        self.self_esteem += (target_esteem - self.self_esteem) * (0.2 * dt).min(0.5);
+    }
+
+    pub fn recall_associative_chain(&self, cue: &MeaningVector, age_now: f32, steps: usize) -> Vec<String> {
+        if self.memories.is_empty() { return Vec::new(); }
+        let mut used = Vec::new();
+        let mut chain = Vec::new();
+        let mut current_cue = cue.clone();
+        // Если в запросе выражена ось времени (индекс 6), мозг усиливает дальние по времени следы памяти
+        let time_weight = cue.0.get(6).copied().unwrap_or(0.0).abs();
+
+        for _ in 0..steps {
+            let mut best_idx = None;
+            let mut best_score = 999.0_f32;
+            for (i, m) in self.memories.iter().enumerate() {
+                if used.contains(&i) { continue; }
+                let sem_dist = m.concept.distance(&current_cue);
+                let age_span = (age_now - m.age_at_event).max(0.0);
+                let temporal_bias = if time_weight > 0.25 { (age_span / (age_now.max(1.0))) * 0.6 } else { 0.0 };
+                let score = sem_dist - temporal_bias - m.emotion_valence.abs() * 0.15;
+                if score < best_score {
+                    best_score = score;
+                    best_idx = Some(i);
+                }
+            }
+            if let Some(idx) = best_idx {
+                used.push(idx);
+                let m = &self.memories[idx];
+                chain.push(format!("в возрасте {:.0} л. ({:.1} л. назад): [{}] (эмоция {:+.1})", m.age_at_event, (age_now - m.age_at_event).max(0.0), m.concept.describe(), m.emotion_valence));
+                // Всплывшее воспоминание само становится новым ассоциативным ключом для следующего звена!
+                current_cue = m.concept.clone();
+            } else {
+                break;
+            }
+        }
+        chain
+    }
+
+    pub fn recall_safe_haven(&self) -> Option<Vec3> {
+        self.place_cells.iter()
+            .filter(|(_, v)| *v > 0.4)
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(p, _)| *p)
+    }
+
+    pub fn update_predictive_workspace(&mut self, actual_inputs: [f32; 16], endo: &mut EndocrineSystem, age: f32, energy: f32, temp: f32, zn: f32) {
+        // 1. Вычисляем ошибку предсказания (Surprise / Free Energy)
+        let mut sq_err = 0.0_f32;
+        for i in 0..16 {
+            let err = actual_inputs[i] - self.predicted_inputs[i];
+            sq_err += err * err;
+            // Онлайн-обучение предиктивной модели (минимизация свободной энергии)
+            let lr = 0.04 * (0.5 + zn);
+            for h in 0..10 {
+                self.w_pred[h][i] = (self.w_pred[h][i] + lr * err * self.hidden_state[h]).clamp(-2.0, 2.0);
+            }
+        }
+        self.prediction_error = (sq_err / 16.0).sqrt();
+
+        // Ошибка предсказания вызывает всплеск ацетилхолина (фокус внимания) и дофамина при неожиданном открытии
+        if self.prediction_error > 0.28 {
+            endo.acetylcholine = (endo.acetylcholine + self.prediction_error * 0.25).min(1.0);
+        }
+
+        // 2. Генерируем прогноз на следующий шаг из скрытого состояния
+        for i in 0..16 {
+            let mut sum = 0.0_f32;
+            for h in 0..10 {
+                sum += self.hidden_state[h] * self.w_pred[h][i];
+            }
+            self.predicted_inputs[i] = sum.tanh();
+        }
+
+        // 3. Глобальное рабочее пространство (Global Workspace): конкуренция 4 подсистем за фокус сознания
+        let w_body = (endo.ghrelin.max(endo.substance_p).max(1.0 - self.health)) * 1.15;
+        let w_threat = (actual_inputs[4].max(endo.adrenaline * 0.9)) * (0.8 + self.temperament.neuroticism * 0.5);
+        let w_social = (actual_inputs[5] * endo.oxytocin.max(0.3)) * (0.7 + self.temperament.sociability * 0.6);
+        let w_epistemic = (self.prediction_error * 1.4 + endo.anandamide * 0.5) * (0.7 + self.temperament.curiosity * 0.6);
+
+        let max_w = w_body.max(w_threat).max(w_social).max(w_epistemic);
+        self.conscious_focus = if (max_w - w_threat).abs() < 0.001 && w_threat > 0.35 {
+            format!("Угроза / Защита (imp:{:.2}, err:{:.2})", w_threat, self.prediction_error)
+        } else if (max_w - w_body).abs() < 0.001 && w_body > 0.35 {
+            format!("Интероцепция тела (imp:{:.2}, health:{:.0}%)", w_body, self.health * 100.0)
+        } else if (max_w - w_epistemic).abs() < 0.001 && w_epistemic > 0.3 {
+            format!("Познание / Сюрприз (err:{:.2}, ACh:{:.2})", self.prediction_error, endo.acetylcholine)
+        } else {
+            format!("Социальный резонанс (imp:{:.2}, Oxy:{:.2})", w_social, endo.oxytocin)
+        };
+
+        // 3.5. Внутренняя симуляция будущего (Mental Time Travel: 3 шага вперёд через w_pred)
+        let mut sim_hidden = self.hidden_state;
+        let mut future_pain = 0.0_f32;
+        let mut future_hunger = 0.0_f32;
+        for _step in 0..3 {
+            let mut next_pred = [0.0_f32; 16];
+            for i in 0..16 {
+                let mut s = 0.0_f32;
+                for h in 0..10 { s += sim_hidden[h] * self.w_pred[h][i]; }
+                next_pred[i] = s.tanh();
+            }
+            future_hunger = future_hunger.max(next_pred[6]);
+            future_pain = future_pain.max(next_pred[14]);
+            for h in 0..10 {
+                let mut acc = 0.0_f32;
+                for i in 0..16 { acc += next_pred[i] * self.w_in_hid[i][h]; }
+                sim_hidden[h] = (sim_hidden[h] * 0.6 + acc * 0.4).tanh();
+            }
+        }
+        self.future_simulation = if future_pain > 0.45 {
+            format!("Тревожный прогноз (+3 шага: риск боли {:.2})", future_pain)
+        } else if future_hunger > 0.55 {
+            format!("Прогноз дефицита (+3 шага: голод {:.2})", future_hunger)
+        } else {
+            format!("Благоприятный горизонт (+3 шага: риск {:.2})", future_pain.max(future_hunger))
+        };
+
+        // 3.6. Префронтальный контроль vs Лимбический импульс (Сила воли / Willpower)
+        let cortex_maturity = (self.cognitive_dims as f32 / 32.0).clamp(0.1, 1.0);
+        let prefrontal = cortex_maturity * (0.4 + endo.serotonin * 0.4 + endo.gaba * 0.3);
+        let limbic_impulse = (endo.adrenaline + endo.ghrelin + endo.testosterone) * 0.38;
+        self.willpower = (prefrontal / (prefrontal + limbic_impulse + 0.01)).clamp(0.05, 0.98);
+
+        // 3.7. Метапознание (Epistemic Doubt) и Внутренний спор субличностей (Лимбика vs Кора)
+        if self.prediction_error > 0.25 {
+            self.epistemic_doubt = (self.epistemic_doubt + (self.prediction_error - 0.25) * 0.35).min(1.0);
+        } else {
+            self.epistemic_doubt = (self.epistemic_doubt * 0.992).max(0.02);
+        }
+
+        self.internal_debate = if self.willpower > 0.65 && limbic_impulse > 0.35 {
+            format!("Кора сдерживает импульс (воля {:.0}%: долг выше страха/голода)", self.willpower * 100.0)
+        } else if self.willpower < 0.38 && limbic_impulse > 0.4 {
+            format!("Лимбика доминирует (воля {:.0}%: инстинкт берёт верх)", self.willpower * 100.0)
+        } else {
+            format!("Согласие подсистем (воля {:.0}%, сомнение {:.2})", self.willpower * 100.0, self.epistemic_doubt)
+        };
+
+        // 4. Внутренняя модель «Я» (Self-Model): оценка собственных ресурсов, уязвимости и опыта
+        let stamina_pred = if energy < 55.0 { "истощение сил" } else if temp < 4.0 { "риск переохлаждения" } else { "ресурс в норме" };
+        let competence = if age > 45.0 { "мудрый носитель опыта" } else if self.exp_hunting + self.exp_foraging > 1.5 { "умелый добытчик" } else { "ученик мира" };
+        self.self_model_state = format!("Я — {} ({}, ошибка прогноза {:.2})", competence, stamina_pred, self.prediction_error);
     }
 
     pub fn defense_state(&self) -> &'static str {

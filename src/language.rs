@@ -57,6 +57,8 @@ const VOWELS: &[char] = &['а', 'о', 'у', 'э', 'и', 'ы'];
 pub struct Lexicon {
     pub entries: Vec<LexiconEntry>,
     pub associations: HashMap<(String, String), f32>,
+    pub causal_links: HashMap<(String, String), f32>,
+    pub abstract_concepts: Vec<(String, String)>,
 }
 
 impl Lexicon {
@@ -112,6 +114,99 @@ impl Lexicon {
         best
     }
 
+    pub fn record_causality(&mut self, cause_word: &str, effect_word: &str, strength: f32) {
+        if cause_word == effect_word || cause_word.is_empty() || effect_word.is_empty() { return; }
+        let key = (cause_word.to_string(), effect_word.to_string());
+        let val = self.causal_links.entry(key).or_insert(0.0);
+        *val = (*val + strength).clamp(0.0, 1.0);
+    }
+
+    pub fn find_cause_for(&self, effect_word: &str) -> Option<(String, f32)> {
+        self.causal_links.iter()
+            .filter(|((_, eff), _)| eff == effect_word)
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|((cause, _), &w)| (cause.clone(), w))
+    }
+
+    pub fn find_effect_of(&self, cause_word: &str) -> Option<(String, f32)> {
+        self.causal_links.iter()
+            .filter(|((cause, _), _)| cause == cause_word)
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|((_, eff), &w)| (eff.clone(), w))
+    }
+
+    // Сложный синтаксический синтез с тета-ролями: [Агент] + [Предикат/Объект] + [КАУЗАЛЬНЫЙ МАРКЕР] + [Причина/Следствие]
+    pub fn synthesize_abstractions(&mut self, cognitive_dims: usize, tribe_id: u32, rng: &mut impl Rng) {
+        if cognitive_dims < 10 || self.entries.len() < 8 { return; }
+        // Обобщаем кластеры конкретных переживаний в философские категории второго порядка
+        let categories = [
+            ("Свет/Жизнь (тепло+пища+радость)", 0, 3, true),
+            ("Тьма/Испытание (угроза+холод+боль)", 1, 3, false),
+            ("Единство/Мы (племя+любовь+долг)", 2, 10, true),
+            ("Тайна/Вечность (небо+время+звёзды)", 4, 8, true),
+        ];
+        for (cat_label, axis_a, axis_b, positive) in categories {
+            if self.abstract_concepts.iter().any(|(lbl, _)| lbl == cat_label) { continue; }
+            let matching: Vec<&LexiconEntry> = self.entries.iter().filter(|e| {
+                let va = e.meaning.0.get(axis_a).copied().unwrap_or(0.0);
+                let vb = e.meaning.0.get(axis_b).copied().unwrap_or(0.0);
+                if positive { va > 0.35 || vb > 0.35 } else { va > 0.35 || vb < -0.35 }
+            }).collect();
+
+            if matching.len() >= 2 && self.abstract_concepts.len() < 8 {
+                let meta_word = Self::invent_word(tribe_id, rng);
+                self.abstract_concepts.push((cat_label.to_string(), meta_word));
+            }
+        }
+    }
+
+    pub fn compose_causal_thought(
+        &mut self,
+        prev_vec: Option<&MeaningVector>,
+        curr_vec: &MeaningVector,
+        self_name: &str,
+        tribe_id: u32,
+        focus_tag: &str,
+        rng: &mut impl Rng,
+    ) -> (String, String) {
+        let (base_sent, base_gloss) = self.compose_sentence(curr_vec, self_name, tribe_id, rng);
+        let words: Vec<&str> = base_sent.split_whitespace().collect();
+        let core_word = words.get(1).copied().unwrap_or("").to_string();
+
+        // Если было предшествующее переживание, связываем его как причину текущего состояния
+        if let Some(p_vec) = prev_vec {
+            if p_vec.distance(curr_vec) > 0.15 {
+                if let Some((p_idx, _)) = self.find_closest(p_vec) {
+                    let prev_word = self.entries[p_idx].word.clone();
+                    self.record_causality(&prev_word, &core_word, 0.22);
+                }
+            }
+        }
+
+        // Проверяем, есть ли в каузальном графе известная причина или ожидаемое следствие для текущего фокуса
+        if let Some((cause_w, w_str)) = self.find_cause_for(&core_word) {
+            if w_str > 0.12 && cause_w != core_word {
+                let c_desc = self.entries.iter().find(|e| e.word == cause_w).map(|e| e.meaning.describe()).unwrap_or_else(|| "опыт".into());
+                let connector = "кха-ти"; // Синтаксический маркер причины («потому что»)
+                let complex_native = format!("{} {} {}", base_sent, connector, cause_w);
+                let complex_gloss = format!("Фокус[{}]: {} => ПОТОМУ-ЧТО {}[{}]", focus_tag, base_gloss, cause_w, c_desc);
+                return (complex_native, complex_gloss);
+            }
+        }
+
+        if let Some((eff_w, w_str)) = self.find_effect_of(&core_word) {
+            if w_str > 0.12 && eff_w != core_word {
+                let e_desc = self.entries.iter().find(|e| e.word == eff_w).map(|e| e.meaning.describe()).unwrap_or_else(|| "цель".into());
+                let connector = "та-ру"; // Синтаксический маркер цели/следствия («чтобы / ведёт к»)
+                let complex_native = format!("{} {} {}", base_sent, connector, eff_w);
+                let complex_gloss = format!("Фокус[{}]: {} => ВЕДЁТ-К {}[{}]", focus_tag, base_gloss, eff_w, e_desc);
+                return (complex_native, complex_gloss);
+            }
+        }
+
+        (base_sent, format!("Фокус[{}]: {}", focus_tag, base_gloss))
+    }
+
     pub fn respond_to_query(&mut self, query_vec: &MeaningVector, self_state: &MeaningVector, self_name: &str, tribe_id: u32, rng: &mut impl Rng) -> (String, String) {
         let max_len = query_vec.0.len().max(self_state.0.len());
         let mut combined = Vec::with_capacity(max_len);
@@ -126,7 +221,7 @@ impl Lexicon {
 
     pub fn compose_sentence(&mut self, state_vec: &MeaningVector, self_name: &str, tribe_id: u32, rng: &mut impl Rng) -> (String, String) {
         let max_vocab = 40 + state_vec.0.len() * 8;
-        let threshold = (0.65 + (state_vec.0.len() as f32).sqrt() * 0.14).clamp(0.65, 1.9);
+        let threshold = (0.35 + (state_vec.0.len() as f32).sqrt() * 0.08).clamp(0.35, 1.2);
 
         let core_word = if let Some((idx, d)) = self.find_closest(state_vec) {
             if d < threshold {
@@ -200,6 +295,8 @@ impl Lexicon {
             }
         }
         child.associations = self.associations.clone();
+        child.causal_links = self.causal_links.clone();
+        child.abstract_concepts = self.abstract_concepts.clone();
         child
     }
 }

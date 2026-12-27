@@ -94,6 +94,7 @@ impl TranslatorState {
         self.rx = Some(Mutex::new(rx));
 
         let sp_id = resident.map(|c| c.id);
+        let tribe_num = resident.map(|c| c.tribe_id).unwrap_or(1);
         let name = resident.map(|c| c.self_name.clone()).unwrap_or_else(|| "Старейшина".into());
         let age = resident.map(|c| c.age_years).unwrap_or(25.0);
         let bio = resident.map(|c| c.brain.autobiography(&c.self_name, c.age_years, &c.endo)).unwrap_or_default();
@@ -103,6 +104,16 @@ impl TranslatorState {
         let dream = resident.map(|c| c.brain.last_dream.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "не помнит".into());
         let defense = resident.map(|c| c.brain.defense_state().to_string()).unwrap_or_default();
         let mask = resident.map(|c| c.social_mask().to_string()).unwrap_or_default();
+        let self_model = resident.map(|c| c.brain.self_model_state.clone()).unwrap_or_default();
+        let focus = resident.map(|c| c.brain.conscious_focus.clone()).unwrap_or_default();
+        let body_phys = resident.map(|c| format!("T тела: {:.1} C, вода: {:.0}%", c.body_temp_c, c.hydration * 100.0)).unwrap_or_default();
+        let debate = resident.map(|c| c.brain.internal_debate.clone()).unwrap_or_default();
+        let horizon = resident.map(|c| c.brain.future_simulation.clone()).unwrap_or_default();
+        let doubt = resident.map(|c| c.brain.epistemic_doubt).unwrap_or(0.0);
+        let esteem_fatigue = resident.map(|c| format!("Самооценка: {:.0}%, усталость мозга: {:.0}%, изучено мест: {}", c.brain.self_esteem * 100.0, c.brain.mental_fatigue * 100.0, c.brain.place_cells.len())).unwrap_or_default();
+        let abstractions = resident.map(|c| {
+            c.lexicon.abstract_concepts.iter().map(|(cat, w)| format!("{}='{}'", cat, w)).collect::<Vec<_>>().join(", ")
+        }).unwrap_or_default();
         let mut cr_clone = resident.cloned();
 
         let family_fact = if let Some(cr) = resident {
@@ -132,7 +143,7 @@ impl TranslatorState {
                 .filter(|(_, &t)| t < -0.35)
                 .filter_map(|(rid, _)| all_creatures.iter().find(|x| x.id == *rid).map(|r| r.self_name.clone()))
                 .take(4).collect();
-            format!("Друзья: [{}]. Обидчики/враги: [{}].", friends.join(", "), rivals.join(", "))
+            format!("Живые друзья: [{}]. Умершие близкие (о которых ты скорбишь): [{}]. Обидчики/враги: [{}].", friends.join(", "), cr.brain.departed_kin.join("; "), rivals.join(", "))
         } else { String::new() };
 
         let history_fact = resident.map(|c| c.dialogue_history.join("\n")).unwrap_or_default();
@@ -168,11 +179,9 @@ impl TranslatorState {
             let (native_reply, native_gloss, resonant_memory, known_concepts) = if let Some(ref mut cr) = cr_clone {
                 let mut rng = rand::thread_rng();
                 let state_vec = cr.last_spoken_vec.clone().unwrap_or_else(|| MeaningVector(vec![0.2, 0.0, 0.6, 0.0, 0.4, 0.2]));
-                let (sent, gl) = cr.lexicon.respond_to_query(&query_vec, &state_vec, &cr.self_name, cr.tribe_id, &mut rng);
-                let best_mem = cr.brain.memories.iter()
-                    .min_by(|a, b| a.concept.distance(&query_vec).partial_cmp(&b.concept.distance(&query_vec)).unwrap_or(std::cmp::Ordering::Equal))
-                    .map(|m| format!("{:.1} л. назад: [{}] (эмоция {:+.1})", cr.age_years - m.age_at_event, m.concept.describe(), m.emotion_valence))
-                    .unwrap_or_else(|| cr.brain.recalled_past.clone());
+                let (sent, gl) = cr.lexicon.compose_causal_thought(Some(&query_vec), &state_vec, &cr.self_name, cr.tribe_id, &cr.brain.conscious_focus, &mut rng);
+                let chain = cr.brain.recall_associative_chain(&query_vec, cr.age_years, 6);
+                let best_mem = if chain.is_empty() { cr.brain.recalled_past.clone() } else { chain.join(" -> ") };
                 let concepts: Vec<String> = cr.lexicon.entries.iter().take(20).map(|e| format!("{}={}", e.word, e.meaning.describe())).collect();
                 (sent, gl, best_mem, concepts.join(", "))
             } else {
@@ -186,7 +195,7 @@ let prompt = format!(
 "Ты — живой переводчик диалога между Небесным странником и древним человеком по имени {}.\n
 Вопрос странника: '{}'.\n
 Ответная фраза человека на его языке: '{}' (смысл: [{}]).\n
-Всплывшее воспоминание: {}. Активный флешбэк: {}. Последний сон: {}. Защита: {}. Маска: {}.\n
+Ассоциативная цепочка воспоминаний, всплывшая в гиппокампе в ответ на вопрос: [{}]. Активный флешбэк: {}. Последний сон: {}. Защита: {}. Маска: {}. Модель Я: {}. Фокус: {}. Тело: {}. Спор: {}. Горизонт: {}. Сомнение: {:.2}. Мета-понятия: [{}]. Психика: {}. Номер племени: #{}.\n
 Реальность жизни: возраст {:.0} л., {}, уровень ума: {}, {}, {}, {}, сезон {}, {:.1} C.\n
 Чувства: Любовь {:.2}, Скорбь {:.2}, Любопытство {:.2}, Гнев {:.2}, Благоговение {:.2}.\n
 Словарный запас мира: [{}].\n
@@ -195,7 +204,7 @@ let prompt = format!(
 Выдай ответ СТРОГО в две строки:\n
 РЕЧЬ: <живой ответ {} от первого лица (1-2 предложения), учитывая его характер, семью, обидчиков и услышанные вести>\n
 ВЕСТЬ: <1 короткое предложение от третьего лица, что именно {} понял из этой встречи и пойдёт рассказывать племени>",
-name, russian_input, native_reply, native_gloss, resonant_memory, flashback, dream, defense, mask,
+name, russian_input, native_reply, native_gloss, resonant_memory, flashback, dream, defense, mask, self_model, focus, body_phys, debate, horizon, doubt, abstractions, esteem_fatigue, tribe_num,
 age, bio, stage, family_fact, chief_fact, social_fact, season, temp,
 emo.love, emo.grief, emo.curiosity, emo.anger, emo.awe,
 known_concepts, history_fact, rumors_fact, name, name

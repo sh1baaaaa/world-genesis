@@ -465,7 +465,17 @@ pub fn draw_ui_system(
                     if ui.button("X").clicked() { sim.selected_creature_id = None; sim.follow_selected = false; }
                 });
                 ui.label(format!("Bio: {}", cr.brain.autobiography(&cr.self_name, cr.age_years, &cr.endo)));
-                ui.label(format!("Mind: {} | Season: {} ({:.1} C)", cr.brain.mind_stage(), planet.season_name(cr.pos), planet.local_temperature(cr.pos)));
+                ui.label(format!("Mind: {} | Causal Links: {} | Season: {} ({:.1} C)", cr.brain.mind_stage(), cr.lexicon.causal_links.len(), planet.season_name(cr.pos), planet.local_temperature(cr.pos)));
+                ui.label(format!("Body Physics -> Temp: {:.1} C | Hydration: {:.0}% | PredErr: {:.2}", cr.body_temp_c, cr.hydration * 100.0, cr.brain.prediction_error));
+                ui.strong(format!("Conscious Focus: {}", cr.brain.conscious_focus));
+                ui.label(format!("Self-Model: {}", cr.brain.self_model_state));
+                ui.label(format!("Mental Horizon: {} | Doubt: {:.2}", cr.brain.future_simulation, cr.brain.epistemic_doubt));
+                ui.label(format!("Internal Debate: {}", cr.brain.internal_debate));
+                ui.label(format!("Self-Esteem: {:.0}% | Cognitive Fatigue: {:.0}% | Place Cells: {}", cr.brain.self_esteem * 100.0, cr.brain.mental_fatigue * 100.0, cr.brain.place_cells.len()));
+                if !cr.lexicon.abstract_concepts.is_empty() {
+                    let abs_list: Vec<String> = cr.lexicon.abstract_concepts.iter().map(|(cat, w)| format!("{} ({})", w, cat)).collect();
+                    ui.label(format!("Abstract Concepts: {}", abs_list.join("; ")));
+                }
                 ui.label(format!("Feelings -> Love:{:.2} Grief:{:.2} Curiosity:{:.2} Anger:{:.2} Awe:{:.2}", emo.love, emo.grief, emo.curiosity, emo.anger, emo.awe));
                 ui.label(format!("Friends: {} | Rep: {:.1} | Memories: {}/500 | Talks: {}", friends_cnt, cr.brain.reputation, cr.brain.memories.len(), cr.dialogue_history.len()));
                 ui.label(format!("Psyche: {} | Mask: {}", cr.brain.defense_state(), cr.social_mask()));
